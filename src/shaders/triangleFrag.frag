@@ -11,6 +11,6 @@ void main() {
     float zCoord = 0.5f;  // You can compute this based on your own logic
 
     // Sample the 3D texture at the computed 3D coordinates
-    vec3 texCoord = vec3(fragTexCoord.x, fragTexCoord.y, zCoord);  // 3D texture coordinates
+    vec3 texCoord = vec3(fragTexCoord.x, zCoord, 1-fragTexCoord.y);  // 3D texture coordinates
     fragColor = texture(uTextureSampler, texCoord);  // Sample the texture at the 3D coordinates
 }

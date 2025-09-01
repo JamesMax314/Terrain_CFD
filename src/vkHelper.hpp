@@ -22,6 +22,9 @@ struct Init {
     vkb::Device device;
     vkb::DispatchTable disp;
     vkb::Swapchain swapchain;
+
+    size_t width;
+    size_t height;
 };
 
 struct RenderData {
@@ -37,8 +40,8 @@ struct RenderData {
     VkPipeline graphics_pipeline;
 
     VkDescriptorPool descriptorPool;
-    VkDescriptorSet descriptorSet;
-    VkDescriptorSetLayout descriptorSetLayout;
+    std::vector<VkDescriptorSet> descriptorSets;
+    std::vector<VkDescriptorSetLayout> descriptorSetLayouts;
 
     VkCommandPool command_pool;
     std::vector<VkCommandBuffer> command_buffers;
@@ -48,6 +51,11 @@ struct RenderData {
     std::vector<VkFence> in_flight_fences;
     std::vector<VkFence> image_in_flight;
     size_t current_frame = 0;
+    size_t max_frames_in_flight = 2;
+
+    std::vector<VkBuffer> uniformBuffers;
+    std::vector<VkDeviceMemory> uniformBuffersMemory;
+    std::vector<void*> uniformBuffersMapped;
 };
 
 int device_initialization(Init& init);
@@ -59,8 +67,10 @@ int create_framebuffers(Init& init, RenderData& data);
 int create_command_pool(Init& init, RenderData& data);
 int create_command_buffers(Init& init, RenderData& data);
 int create_sync_objects(Init& init, RenderData& data);
-int draw_frame(Init& init, RenderData& data);
+// int draw_frame(Init& init, RenderData& data);
 void cleanup(Init& init, RenderData& data);
+
+int recreate_swapchain(Init& init, RenderData& data);
 
 VkShaderModule createShaderModule(Init& init, const std::vector<char>& code);
 std::vector<char> readFile(const std::string& filename);

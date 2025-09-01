@@ -1,6 +1,29 @@
 #include "plainRenderer.hpp"
 
-int create_command_buffers(Init& init, RenderData& data, std::vector<texture>& textures) {
+void updateUniformBuffer(Init& init, RenderData& data, Movement& move) {
+    UniformBufferObject ubo{};
+    ubo.model = glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+    ubo.view = glm::lookAt(move.cameraPosition, move.cameraPosition + move.cameraFront, glm::vec3(0.0f, 1.0f, 0.0f));
+    ubo.proj = glm::perspective(glm::radians(45.0f), init.width / (float) init.height, 0.1f, 100.0f);
+    ubo.proj[1][1] *= -1;
+
+    memcpy(data.uniformBuffersMapped[data.current_frame], &ubo, sizeof(ubo));
+}
+
+void createUniformBuffers(Init& init, RenderData& data) {
+    VkDeviceSize bufferSize = sizeof(UniformBufferObject);
+
+    data.uniformBuffers.resize(data.max_frames_in_flight);
+    data.uniformBuffersMemory.resize(data.max_frames_in_flight);
+    data.uniformBuffersMapped.resize(data.max_frames_in_flight);
+
+    for (size_t i = 0; i < data.max_frames_in_flight; i++) {
+        create_buffer(init.device.device, bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, init.device.physical_device, data.uniformBuffers[i], data.uniformBuffersMemory[i]);
+        vkMapMemory(init.device, data.uniformBuffersMemory[i], 0, bufferSize, 0, &data.uniformBuffersMapped[i]);
+    }
+}
+
+int allocate_command_buffers(Init& init, RenderData& data) {
     data.command_buffers.resize(data.framebuffers.size());
 
     VkCommandBufferAllocateInfo allocInfo = {};
@@ -12,86 +35,91 @@ int create_command_buffers(Init& init, RenderData& data, std::vector<texture>& t
     if (init.disp.allocateCommandBuffers(&allocInfo, data.command_buffers.data()) != VK_SUCCESS) {
         return -1; // failed to allocate command buffers;
     }
+    return 0;
+}
 
-    for (size_t i = 0; i < data.command_buffers.size(); i++) {
-        VkCommandBufferBeginInfo begin_info = {};
-        begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+int record_command_buffer_for_frame(Init& init, RenderData& data, std::vector<texture>& textures) {
+    VkCommandBuffer cmd = data.command_buffers[data.current_frame];
 
-        if (init.disp.beginCommandBuffer(data.command_buffers[i], &begin_info) != VK_SUCCESS) {
-            return -1; // failed to begin recording command buffer
-        }
+    vkResetCommandBuffer(cmd, 0);
 
-        VkRenderPassBeginInfo render_pass_info = {};
-        render_pass_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-        render_pass_info.renderPass = data.render_pass;
-        render_pass_info.framebuffer = data.framebuffers[i];
-        render_pass_info.renderArea.offset = { 0, 0 };
-        render_pass_info.renderArea.extent = init.swapchain.extent;
-        VkClearValue clearColor{ { {202.0f/255.0f, 226.0f/255.0f, 232.0f/255.0f, 1.0f} } };
-        render_pass_info.clearValueCount = 1;
-        render_pass_info.pClearValues = &clearColor;
+    VkCommandBufferBeginInfo begin_info = {};
+    begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
 
-        VkViewport viewport = {};
-        viewport.x = 0.0f;
-        viewport.y = 0.0f;
-        viewport.width = (float)init.swapchain.extent.width;
-        viewport.height = (float)init.swapchain.extent.height;
-        viewport.minDepth = 0.0f;
-        viewport.maxDepth = 1.0f;
+    if (init.disp.beginCommandBuffer(cmd, &begin_info) != VK_SUCCESS) {
+        return -1; // failed to begin recording command buffer
+    }
 
-        VkRect2D scissor = {};
-        scissor.offset = { 0, 0 };
-        scissor.extent = init.swapchain.extent;
+    VkRenderPassBeginInfo render_pass_info = {};
+    render_pass_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    render_pass_info.renderPass = data.render_pass;
+    render_pass_info.framebuffer = data.framebuffers[data.current_frame];
+    render_pass_info.renderArea.offset = { 0, 0 };
+    render_pass_info.renderArea.extent = init.swapchain.extent;
+    VkClearValue clearColor{ { {202.0f/255.0f, 226.0f/255.0f, 232.0f/255.0f, 1.0f} } };
+    render_pass_info.clearValueCount = 1;
+    render_pass_info.pClearValues = &clearColor;
 
-        init.disp.cmdSetViewport(data.command_buffers[i], 0, 1, &viewport);
-        init.disp.cmdSetScissor(data.command_buffers[i], 0, 1, &scissor);
+    VkViewport viewport = {};
+    viewport.x = 0.0f;
+    viewport.y = 0.0f;
+    viewport.width = (float)init.swapchain.extent.width;
+    viewport.height = (float)init.swapchain.extent.height;
+    viewport.minDepth = 0.0f;
+    viewport.maxDepth = 1.0f;
 
-        for (size_t j = 0; j < textures.size(); ++j) {
-            VkImageMemoryBarrier barrier{};
-            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            barrier.image = textures[j].image;
-            barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            barrier.subresourceRange.baseMipLevel = 0;
-            barrier.subresourceRange.levelCount = 1;
-            barrier.subresourceRange.baseArrayLayer = 0;
-            barrier.subresourceRange.layerCount = 1;
+    VkRect2D scissor = {};
+    scissor.offset = { 0, 0 };
+    scissor.extent = init.swapchain.extent;
 
-            vkCmdPipelineBarrier(
-                data.command_buffers[i],
-                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                0,
-                0, nullptr,
-                0, nullptr,
-                1, &barrier
-            );
-        }
+    init.disp.cmdSetViewport(cmd, 0, 1, &viewport);
+    init.disp.cmdSetScissor(cmd, 0, 1, &scissor);
 
-        init.disp.cmdBeginRenderPass(data.command_buffers[i], &render_pass_info, VK_SUBPASS_CONTENTS_INLINE);
+    for (size_t j = 0; j < textures.size(); ++j) {
+        VkImageMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.image = textures[j].image;
+        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        barrier.subresourceRange.baseMipLevel = 0;
+        barrier.subresourceRange.levelCount = 1;
+        barrier.subresourceRange.baseArrayLayer = 0;
+        barrier.subresourceRange.layerCount = 1;
 
-        init.disp.cmdBindPipeline(data.command_buffers[i], VK_PIPELINE_BIND_POINT_GRAPHICS, data.graphics_pipeline);
+        vkCmdPipelineBarrier(
+            cmd,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            0,
+            0, nullptr,
+            0, nullptr,
+            1, &barrier
+        );
+    }
 
-        vkCmdBindDescriptorSets(
-            data.command_buffers[i],
-            VK_PIPELINE_BIND_POINT_GRAPHICS,
-            data.pipeline_layout,
-            0,  // firstSet
-            1, &data.descriptorSet,  // Use your descriptor set
-            0, nullptr
-        );        
+    init.disp.cmdBeginRenderPass(cmd, &render_pass_info, VK_SUBPASS_CONTENTS_INLINE);
 
-        init.disp.cmdDraw(data.command_buffers[i], 4, 1, 0, 0);
+    init.disp.cmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, data.graphics_pipeline);
 
-        init.disp.cmdEndRenderPass(data.command_buffers[i]);
+    vkCmdBindDescriptorSets(
+        cmd,
+        VK_PIPELINE_BIND_POINT_GRAPHICS,
+        data.pipeline_layout,
+        0,  // firstSet
+        1, &data.descriptorSets[data.current_frame],  // Use your descriptor set
+        0, nullptr
+    );        
 
-        if (init.disp.endCommandBuffer(data.command_buffers[i]) != VK_SUCCESS) {
-            std::cout << "failed to record command buffer\n";
-            return -1; // failed to record command buffer!
-        }
+    init.disp.cmdDraw(cmd, 4, 1, 0, 0);
+
+    init.disp.cmdEndRenderPass(cmd);
+
+    if (init.disp.endCommandBuffer(cmd) != VK_SUCCESS) {
+        std::cout << "failed to record command buffer\n";
+        return -1; // failed to record command buffer!
     }
     return 0;
 }
@@ -183,12 +211,18 @@ int create_graphics_pipeline(Init& init, RenderData& data, std::vector<texture>&
 
 
     // Number of descriptors of each type you need
-    uint32_t maxSets = 1;
-    uint32_t maxDescriptors = textures.size(); // Number of textures, for example
+    uint32_t maxSets = 2;
+    uint32_t maxDescriptors = 1+textures.size(); // Number of textures, for example
 
-    std::vector<VkDescriptorSetLayoutBinding> bindings(textures.size());
+    std::vector<VkDescriptorSetLayoutBinding> bindings(maxDescriptors);
 
-    for (size_t i = 0; i < textures.size(); ++i) {
+    bindings[0].binding = 0;
+    bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    bindings[0].descriptorCount = 1;
+    bindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[0].pImmutableSamplers = nullptr;
+
+    for (size_t i = 1; i < textures.size()+1; ++i) {
         VkDescriptorSetLayoutBinding imageBinding{};
         imageBinding.binding = static_cast<uint32_t>(i);
         imageBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -198,56 +232,99 @@ int create_graphics_pipeline(Init& init, RenderData& data, std::vector<texture>&
         bindings[i] = imageBinding;
     }
 
+    std::cout << "Creating descriptor set layout with " << maxDescriptors << " bindings\n";
+
     VkDescriptorSetLayoutCreateInfo layoutCreateInfo{};
     layoutCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     layoutCreateInfo.bindingCount = static_cast<uint32_t>(bindings.size());
     layoutCreateInfo.pBindings = bindings.data();
 
-    vkCreateDescriptorSetLayout(init.device, &layoutCreateInfo, nullptr, &data.descriptorSetLayout);
+    data.descriptorSetLayouts.resize(data.max_frames_in_flight);
+    for (size_t i = 0; i < data.max_frames_in_flight; ++i) {
+        vkCreateDescriptorSetLayout(init.device, &layoutCreateInfo, nullptr, &data.descriptorSetLayouts[i]);
+    }
 
-    VkDescriptorPoolSize poolSize{};
-    poolSize.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    poolSize.descriptorCount = maxDescriptors;
+    std::cout << "Descriptor set layout created\n";
+
+    std::array<VkDescriptorPoolSize, 2> poolSizes{};
+    poolSizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    poolSizes[0].descriptorCount = maxSets;
+    poolSizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    poolSizes[1].descriptorCount = maxSets;
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolInfo.poolSizeCount = 1;
-    poolInfo.pPoolSizes = &poolSize;
+    poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
+    poolInfo.pPoolSizes = poolSizes.data();
     poolInfo.maxSets = maxSets;
 
-    vkCreateDescriptorPool(init.device, &poolInfo, nullptr, &data.descriptorPool);
+    std::cout << "Creating descriptor pool with " << maxSets << " sets\n";
+
+    if (vkCreateDescriptorPool(init.device, &poolInfo, nullptr, &data.descriptorPool) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create descriptor pool!");
+    }
 
     // Allocate descriptor sets
+    data.descriptorSets.resize(data.max_frames_in_flight);
+
     VkDescriptorSetAllocateInfo allocInfoDS = {};
     allocInfoDS.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     allocInfoDS.descriptorPool = data.descriptorPool;
-    allocInfoDS.descriptorSetCount = 1;
-    allocInfoDS.pSetLayouts = &data.descriptorSetLayout;
+    allocInfoDS.descriptorSetCount = static_cast<uint32_t>(data.max_frames_in_flight);
+    allocInfoDS.pSetLayouts = data.descriptorSetLayouts.data();
 
-    vkAllocateDescriptorSets(init.device, &allocInfoDS, &data.descriptorSet);
+    std::cout << "Allocating descriptor sets\n";
 
-    for (size_t i = 0; i < textures.size(); ++i) {
-        VkDescriptorImageInfo imageInfo{};
-        imageInfo.imageView = textures[i].imageView;
-        imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        imageInfo.sampler = textures[i].sampler;
+    if (vkAllocateDescriptorSets(init.device, &allocInfoDS, data.descriptorSets.data()) != VK_SUCCESS) {
+        std::cerr << "Descriptor allocation failed: " << "\n";
+        return -1;
+    }
+
+    std::cout << "Descriptor sets allocated\n";
+
+    data.uniformBuffers.resize(data.max_frames_in_flight);
+
+    // Update descriptor sets for each frame
+    for (size_t j = 0; j < data.max_frames_in_flight; j++) {
+        std::vector<VkWriteDescriptorSet> descriptorWrites(maxDescriptors);
+
+        VkDescriptorBufferInfo bufferInfo{};
+        bufferInfo.buffer = data.uniformBuffers[j];
+        bufferInfo.offset = 0;
+        bufferInfo.range = sizeof(UniformBufferObject);
+
+        descriptorWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        descriptorWrites[0].dstSet = data.descriptorSets[j];
+        descriptorWrites[0].dstBinding = 0;
+        descriptorWrites[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        descriptorWrites[0].descriptorCount = 1;
+        descriptorWrites[0].pBufferInfo = &bufferInfo;
+
+        std::cout << "Updating descriptor set for frame " << j << "\n";
     
-        VkWriteDescriptorSet descriptorWrite{};
-        descriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        descriptorWrite.dstSet = data.descriptorSet;
-        descriptorWrite.dstBinding = i;
-        descriptorWrite.dstArrayElement = 0;
-        descriptorWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        descriptorWrite.descriptorCount = 1;
-        descriptorWrite.pImageInfo = &imageInfo;
-    
-        vkUpdateDescriptorSets(init.device, 1, &descriptorWrite, 0, nullptr);
+        for (size_t i = 0; i < textures.size(); i++) {
+            VkDescriptorImageInfo imageInfo{};
+            imageInfo.imageView = textures[i].imageView;
+            imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            imageInfo.sampler = textures[i].sampler;
+        
+            descriptorWrites[i+1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            descriptorWrites[i+1].dstSet = data.descriptorSets[j];
+            descriptorWrites[i+1].dstBinding = i+1;
+            descriptorWrites[i+1].dstArrayElement = 0;
+            descriptorWrites[i+1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            descriptorWrites[i+1].descriptorCount = 1;
+            descriptorWrites[i+1].pImageInfo = &imageInfo;
+        }
+
+        vkUpdateDescriptorSets(init.device, maxDescriptors, descriptorWrites.data(), 0, nullptr);
+        std::cout << "Descriptor set updated for frame " << j << "\n";
     }
 
     VkPipelineLayoutCreateInfo pipeline_layout_info = {};
     pipeline_layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     pipeline_layout_info.setLayoutCount = 1;  // We have one descriptor set layout
-    pipeline_layout_info.pSetLayouts = &data.descriptorSetLayout;
+    pipeline_layout_info.pSetLayouts = data.descriptorSetLayouts.data();
     pipeline_layout_info.pushConstantRangeCount = 0;
 
     if (init.disp.createPipelineLayout(&pipeline_layout_info, nullptr, &data.pipeline_layout) != VK_SUCCESS) {
@@ -285,5 +362,73 @@ int create_graphics_pipeline(Init& init, RenderData& data, std::vector<texture>&
 
     init.disp.destroyShaderModule(frag_module, nullptr);
     init.disp.destroyShaderModule(vert_module, nullptr);
+    return 0;
+}
+
+int draw_frame(Init& init, RenderData& data, std::vector<texture>& textures) {
+    init.disp.waitForFences(1, &data.in_flight_fences[data.current_frame], VK_TRUE, UINT64_MAX);
+
+    record_command_buffer_for_frame(init, data, textures);
+
+    uint32_t image_index = 0;
+    VkResult result = init.disp.acquireNextImageKHR(
+        init.swapchain, UINT64_MAX, data.available_semaphores[data.current_frame], VK_NULL_HANDLE, &image_index);
+
+    if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+        return recreate_swapchain(init, data);
+    } else if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
+        std::cout << "failed to acquire swapchain image. Error " << result << "\n";
+        return -1;
+    }
+
+    if (data.image_in_flight[image_index] != VK_NULL_HANDLE) {
+        init.disp.waitForFences(1, &data.image_in_flight[image_index], VK_TRUE, UINT64_MAX);
+    }
+    data.image_in_flight[image_index] = data.in_flight_fences[data.current_frame];
+
+    VkSubmitInfo submitInfo = {};
+    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+
+    VkSemaphore wait_semaphores[] = { data.available_semaphores[data.current_frame] };
+    VkPipelineStageFlags wait_stages[] = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
+    submitInfo.waitSemaphoreCount = 1;
+    submitInfo.pWaitSemaphores = wait_semaphores;
+    submitInfo.pWaitDstStageMask = wait_stages;
+
+    submitInfo.commandBufferCount = 1;
+    submitInfo.pCommandBuffers = &data.command_buffers[image_index];
+
+    VkSemaphore signal_semaphores[] = { data.finished_semaphore[data.current_frame] };
+    submitInfo.signalSemaphoreCount = 1;
+    submitInfo.pSignalSemaphores = signal_semaphores;
+
+    init.disp.resetFences(1, &data.in_flight_fences[data.current_frame]);
+
+    if (init.disp.queueSubmit(data.graphics_queue, 1, &submitInfo, data.in_flight_fences[data.current_frame]) != VK_SUCCESS) {
+        std::cout << "failed to submit draw command buffer\n";
+        return -1; //"failed to submit draw command buffer
+    }
+
+    VkPresentInfoKHR present_info = {};
+    present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+
+    present_info.waitSemaphoreCount = 1;
+    present_info.pWaitSemaphores = signal_semaphores;
+
+    VkSwapchainKHR swapChains[] = { init.swapchain };
+    present_info.swapchainCount = 1;
+    present_info.pSwapchains = swapChains;
+
+    present_info.pImageIndices = &image_index;
+
+    result = init.disp.queuePresentKHR(data.present_queue, &present_info);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
+        return recreate_swapchain(init, data);
+    } else if (result != VK_SUCCESS) {
+        std::cout << "failed to present swapchain image\n";
+        return -1;
+    }
+
+    data.current_frame = (data.current_frame + 1) % MAX_FRAMES_IN_FLIGHT;
     return 0;
 }

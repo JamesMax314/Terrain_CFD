@@ -414,7 +414,7 @@ void init_cfd(Init& init, ComputeHandler& computeHandler, Cfd& cfd, int gridSize
     cfd.kernWriteTex2 = build_compute_kernal(init, computeHandler, shaderModuleWrtieTex, buffersWriteTex2, textures, pushConsts, nThreads);
 
     // Wall of x flow
-    std::vector<float> vxs = init_wall(2.0f, gridSize+1, gridSize, gridSize);
+    std::vector<float> vxs = init_wall(0.5f, gridSize+1, gridSize, gridSize);
     std::vector<float> vys = init_vels(gridSize, 0.0f);
     std::vector<float> vzs = init_vels(gridSize, 0.0f);
     std::vector<float> densities = init_scalars(gridSize, 0.0f);
@@ -427,12 +427,12 @@ void init_cfd(Init& init, ComputeHandler& computeHandler, Cfd& cfd, int gridSize
     int nStreams = 10;
     int streamSize = gridSize / nStreams;
     for (int i=0; i<nStreams; i++) {
-        densities[gridSize*gridSize*(gridSize/2) + gridSize*i*streamSize + 0] = 2.0f;
+        densities[gridSize*gridSize*i*streamSize + gridSize*(gridSize/2) + 0] = 2.0f;
     }
 
     for (int i=0; i<gridSize+2; i++)
     {
-        boundariesVec[(gridSize+2)*(gridSize+2)*(gridSize/2+1) + (gridSize+2)*(i) + (0+1)] = 0.0f;
+        boundariesVec[(gridSize+2)*(gridSize+2)*i + (gridSize+2)*(gridSize/2+1) + (0+1)] = 0.0f;
     }
 
     copy_to_buffer(init, cfd.vx, vxs.data());
@@ -476,16 +476,12 @@ void load_terrain(Init& init, Cfd& cfd, const std::string& filename) {
     std::vector<float> terrain;
     loadTerrain(filename, terrain, terrainSizeX, terrainSizeY);
 
-    std::cout << "Terrain size: " << terrainSizeX << " x " << terrainSizeY << std::endl;
-
     int gridSize = cfd.gridSize;
     int boundarySize = gridSize + 2;
     std::vector<float> boundariesVec = init_boundaries(boundarySize);
     
     float terrainStepX = terrainSizeX / float(gridSize);
     float terrainStepY = terrainSizeY / float(gridSize);
-
-    std::cout << "Terrain step: " << terrainStepX << " x " << terrainStepY << std::endl;
 
     for (int i = 0; i < boundariesVec.size(); i += 1) {
         int x = i % boundarySize;
@@ -498,7 +494,7 @@ void load_terrain(Init& init, Cfd& cfd, const std::string& filename) {
     
             float terrainHeight = terrain[terrainX + terrainY*terrainSizeX];
 
-            if (z >= terrainHeight*boundarySize) {
+            if (z >= terrainHeight*(gridSize/2)) {
                 boundariesVec[i] = 1.0;
             } else {
                 boundariesVec[i] = 0.0;
@@ -508,7 +504,7 @@ void load_terrain(Init& init, Cfd& cfd, const std::string& filename) {
 
     for (int i=0; i<gridSize+2; i++)
     {
-        boundariesVec[(gridSize+2)*(gridSize+2)*(gridSize/2+1) + (gridSize+2)*(i) + (0+1)] = 0.0f;
+        boundariesVec[(gridSize+2)*(gridSize+2)*i + (gridSize+2)*(gridSize/2+1) + (0+1)] = 0.0f;
     }
 
     copy_to_buffer(init, cfd.boundaries, boundariesVec.data());

@@ -5,6 +5,7 @@
 #include "shaderHelper.hpp"
 #include "cfd.hpp"
 #include "plainRenderer.hpp"
+#include "movement.hpp"
 
 #ifdef NDEBUG
 const bool enableValidationLayers = false;
@@ -40,7 +41,10 @@ void print_matrix(const std::vector<float>& mat, size_t rows) {
 
 int main() {
     Init init;
+    init.width = WIDTH;
+    init.height = HEIGHT;
     RenderData render_data;
+    render_data.max_frames_in_flight = MAX_FRAMES_IN_FLIGHT;
     ComputeHandler compute_handler;
     Cfd cfd;
 
@@ -60,26 +64,42 @@ int main() {
     load_terrain(init, cfd, heightFile);
 
     std::vector<texture> textures = {cfd.densityTex};
+    Movement move;
+    initMovement(init, move);
+
+    std::cout << "init movement\n";
     
+    createUniformBuffers(init, render_data);
     if (0 != create_graphics_pipeline(init, render_data, textures)) return -1;
+    std::cout << "init graphics pipeline\n";
     if (0 != create_framebuffers(init, render_data)) return -1;
     if (0 != create_command_pool(init, render_data)) return -1;
-    if (0 != create_command_buffers(init, render_data, textures)) return -1;
+    std::cout << "init command pool\n";
+    if (0 != allocate_command_buffers(init, render_data)) return -1;
+    // if (0 != create_command_buffers(init, render_data, textures)) return -1;
     if (0 != create_sync_objects(init, render_data)) return -1;
+
+    std::cout << "init renderer\n";
 
     // execute_kernel(init, compute_handler, kern);
 
+
     bool toggle = false;
     while (!glfwWindowShouldClose(init.window)) {
+        move.deltaTime = glfwGetTime() - move.lastFrame;
+
         glfwPollEvents();
-        int res = draw_frame(init, render_data);
+        move.currentImage = render_data.current_frame;
+        processInput(init, move);
+        updateUniformBuffer(init, render_data, move);
+        int res = draw_frame(init, render_data, textures);
         if (res != 0) {
             std::cout << "failed to draw frame \n";
             return -1;
         }
 
         evolve_cfd(init, compute_handler, cfd);
-
+        move.lastFrame = glfwGetTime();
     }
     init.disp.deviceWaitIdle();
 
