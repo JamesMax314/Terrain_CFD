@@ -98,7 +98,8 @@ int create_command_buffers(Init& init, RenderData& data, std::vector<texture>& t
 
 int create_graphics_pipeline(Init& init, RenderData& data, std::vector<texture>& textures) {
     auto vert_code = readFile(std::string(SHADER_DIR) + "/triangleVert.spv");
-    auto frag_code = readFile(std::string(SHADER_DIR) + "/triangleFrag.spv");
+    auto frag_code = readFile(std::string(SHADER_DIR) + "/rayMarch.spv");
+    // auto frag_code = readFile(std::string(SHADER_DIR) + "/triangleFrag.spv");
 
     VkShaderModule vert_module = createShaderModule(init, vert_code);
     VkShaderModule frag_module = createShaderModule(init, frag_code);
@@ -244,11 +245,24 @@ int create_graphics_pipeline(Init& init, RenderData& data, std::vector<texture>&
         vkUpdateDescriptorSets(init.device, 1, &descriptorWrite, 0, nullptr);
     }
 
+    // VkPipelineLayoutCreateInfo pipeline_layout_info = {};
+    // pipeline_layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    // pipeline_layout_info.setLayoutCount = 1;  // We have one descriptor set layout
+    // pipeline_layout_info.pSetLayouts = &data.descriptorSetLayout;
+    // pipeline_layout_info.pushConstantRangeCount = 0;
+
+    // Replace the existing pipeline_layout_info setup with:
+    VkPushConstantRange pushConstant{};
+    pushConstant.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    pushConstant.offset = 0;
+    pushConstant.size = sizeof(CameraPushConstant);
+
     VkPipelineLayoutCreateInfo pipeline_layout_info = {};
     pipeline_layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    pipeline_layout_info.setLayoutCount = 1;  // We have one descriptor set layout
+    pipeline_layout_info.setLayoutCount = 1;
     pipeline_layout_info.pSetLayouts = &data.descriptorSetLayout;
-    pipeline_layout_info.pushConstantRangeCount = 0;
+    pipeline_layout_info.pushConstantRangeCount = 1;
+    pipeline_layout_info.pPushConstantRanges = &pushConstant;
 
     if (init.disp.createPipelineLayout(&pipeline_layout_info, nullptr, &data.pipeline_layout) != VK_SUCCESS) {
         std::cout << "failed to create pipeline layout\n";

@@ -485,6 +485,7 @@ int recreate_swapchain(Init& init, RenderData& data) {
 }
 
 int draw_frame(Init& init, RenderData& data) {
+    std::cout << "Drawing frame " << data.current_frame << "\n";
     init.disp.waitForFences(1, &data.in_flight_fences[data.current_frame], VK_TRUE, UINT64_MAX);
 
     uint32_t image_index = 0;

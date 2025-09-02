@@ -43,6 +43,10 @@ int main() {
     RenderData render_data;
     ComputeHandler compute_handler;
     Cfd cfd;
+    CameraPushConstant camData;
+    camData.cameraPos = glm::vec3(0.5f, 0.5f, -1.0f);
+    camData.cameraFront = glm::vec3(0.0f, 0.0f, 1.0f);
+    camData.cameraUp = glm::vec3(0.0f, 1.0f, 0.0f);
 
     const int gridSize = 129;
 
